@@ -1,2 +1,3 @@
 # name in configs/  path in home
 ghostty             ~/.config/ghostty
+nvim                ~/.config/nvim
