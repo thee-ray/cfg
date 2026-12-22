@@ -1,0 +1,68 @@
+# Symlink configs from this repo into the home directory, as mapped in `links`.
+# Usage: just link                    # link everything in `links`
+#        just link ghostty            # link one entry
+#        just link-replace ghostty    # remove whatever is at the target, then link
+
+# Link entries; if a target already exists, ask whether to skip or replace it.
+link name="":
+    #!/usr/bin/env bash
+    set -euo pipefail
+    repo="{{ justfile_directory() }}"
+    found=0
+    status=0
+
+    while read -r entry target _ <&3; do
+        [[ -z "$entry" || "$entry" == \#* ]] && continue
+        [[ -n "{{ name }}" && "$entry" != "{{ name }}" ]] && continue
+        found=1
+
+        src="$repo/$entry"
+        dst="${target/#\~/$HOME}"
+
+        if [[ ! -e "$src" ]]; then
+            echo "error: $src does not exist" >&2; status=1; continue
+        fi
+        if [[ -L "$dst" && "$(readlink "$dst")" == "$src" ]]; then
+            echo "already linked: $dst -> $src"; continue
+        fi
+        if [[ -e "$dst" || -L "$dst" ]]; then
+            while true; do
+                read -rp "$dst already exists. [s]kip or [r]eplace? " answer
+                case "$answer" in
+                    s|S) echo "skipped: $dst"; continue 2 ;;
+                    r|R) just --justfile "{{ justfile() }}" link-replace "$entry" || status=1; continue 2 ;;
+                esac
+            done
+        fi
+
+        mkdir -p "$(dirname "$dst")"
+        ln -s "$src" "$dst"
+        echo "linked: $dst -> $src"
+    done 3< "$repo/links"
+
+    if [[ $found == 0 ]]; then
+        echo "error: no entry '{{ name }}' in links" >&2; exit 1
+    fi
+    exit $status
+
+# Remove whatever is at the entry's target in home, then link it.
+link-replace name:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    repo="{{ justfile_directory() }}"
+    target="$(awk -v n="{{ name }}" '$1 == n { print $2; exit }' "$repo/links")"
+    if [[ -z "$target" ]]; then
+        echo "error: no entry '{{ name }}' in links" >&2; exit 1
+    fi
+
+    src="$repo/{{ name }}"
+    dst="${target/#\~/$HOME}"
+
+    if [[ ! -e "$src" ]]; then
+        echo "error: $src does not exist" >&2; exit 1
+    fi
+
+    rm -rf "$dst"
+    mkdir -p "$(dirname "$dst")"
+    ln -s "$src" "$dst"
+    echo "replaced: $dst -> $src"
