@@ -1,11 +1,50 @@
-# Symlink configs from this repo's configs/ directory into the home directory, as mapped in `links`.
-# Usage: just link                    # link everything in `links`
-#        just link ghostty            # link one entry
-#        just link-replace ghostty    # remove whatever is at the target, then link
-#        just add nvim ~/.config/nvim # add an entry to links
-#        just pull nvim               # copy the home config into configs/, then link it
-
 set positional-arguments
+
+prelude := '''
+set -euo pipefail
+repo=''' + quote(justfile_directory()) + "\n" + '''
+links="$repo/links"
+
+die() { echo "error: $*" >&2; exit 1; }
+
+# Succeed if `links` has an entry named $1.
+has_entry() { awk -v n="$1" '$1 == n { found=1 } END { exit !found }' "$links"; }
+
+# Fail unless path $1 is free of `..` components.
+check_path() {
+    if [[ "$1" =~ (^|/)\.\.(/|$) ]]; then
+        echo "error: path '$1' must not contain '..'" >&2; return 1
+    fi
+}
+
+# Set src and dst for entry $1 with home path $2.
+resolve() {
+    check_path "$2" || return 1
+    src="$repo/configs/$1"
+    dst="${2/#\~\//$HOME/}"
+}
+
+# Look up entry $1 in `links` and resolve it; exit if it is missing.
+lookup() {
+    local target
+    target="$(awk -v n="$1" '$1 == n { print $2; exit }' "$links")"
+    [[ -n "$target" ]] || die "no entry '$1' in links"
+    resolve "$1" "$target" || exit 1
+}
+
+is_linked() { [[ -L "$dst" && "$(readlink "$dst")" == "$src" ]]; }
+
+make_link() {
+    mkdir -p "$(dirname "$dst")"
+    ln -s "$src" "$dst"
+}
+
+replace_link() {
+    rm -rf "$dst"
+    make_link
+    echo "replaced: $dst -> $src"
+}
+'''
 
 # List available recipes.
 default:
@@ -14,9 +53,8 @@ default:
 # Link entries; if a target already exists, ask whether to skip or replace it.
 link name="":
     #!/usr/bin/env bash
-    set -euo pipefail
+    {{ prelude }}
     name="$1"
-    repo="{{ justfile_directory() }}"
     found=0
     status=0
 
@@ -25,13 +63,12 @@ link name="":
         [[ -n "$name" && "$entry" != "$name" ]] && continue
         found=1
 
-        src="$repo/configs/$entry"
-        dst="${target/#\~\//$HOME/}"
+        resolve "$entry" "$target" || { status=1; continue; }
 
         if [[ ! -e "$src" ]]; then
             echo "error: $src does not exist" >&2; status=1; continue
         fi
-        if [[ -L "$dst" && "$(readlink "$dst")" == "$src" ]]; then
+        if is_linked; then
             echo "already linked: $dst -> $src"; continue
         fi
         if [[ -e "$dst" || -L "$dst" ]]; then
@@ -39,88 +76,54 @@ link name="":
                 read -rp "$dst already exists. [s]kip or [r]eplace? " answer
                 case "$answer" in
                     s|S) echo "skipped: $dst"; continue 2 ;;
-                    r|R) just --justfile "{{ justfile() }}" link-replace "$entry" || status=1; continue 2 ;;
+                    r|R) replace_link; continue 2 ;;
                 esac
             done
         fi
 
-        mkdir -p "$(dirname "$dst")"
-        ln -s "$src" "$dst"
+        make_link
         echo "linked: $dst -> $src"
-    done 3< "$repo/links"
+    done 3< "$links"
 
-    if [[ $found == 0 ]]; then
-        echo "error: no entry '$name' in links" >&2; exit 1
-    fi
+    [[ $found == 1 ]] || die "no entry '$name' in links"
     exit $status
 
 # Remove whatever is at the entry's target in home, then link it.
 link-replace name:
     #!/usr/bin/env bash
-    set -euo pipefail
-    name="$1"
-    repo="{{ justfile_directory() }}"
-    target="$(awk -v n="$name" '$1 == n { print $2; exit }' "$repo/links")"
-    if [[ -z "$target" ]]; then
-        echo "error: no entry '$name' in links" >&2; exit 1
-    fi
-
-    src="$repo/configs/$name"
-    dst="${target/#\~\//$HOME/}"
-
-    if [[ ! -e "$src" ]]; then
-        echo "error: $src does not exist" >&2; exit 1
-    fi
-
-    rm -rf "$dst"
-    mkdir -p "$(dirname "$dst")"
-    ln -s "$src" "$dst"
-    echo "replaced: $dst -> $src"
+    {{ prelude }}
+    lookup "$1"
+    [[ -e "$src" ]] || die "$src does not exist"
+    replace_link
 
 # Add an entry to `links`.
 add name path:
     #!/usr/bin/env bash
-    set -euo pipefail
+    {{ prelude }}
     name="$1"
     path="$2"
-    links="{{ justfile_directory() }}/links"
 
-    if [[ "$name" =~ [[:space:]] ]]; then
-        echo "error: name '$name' must not contain whitespace" >&2; exit 1
-    fi
-    if [[ "$path" =~ (^|/)\.\.(/|$) ]]; then
-        echo "error: path '$path' must not contain '..'" >&2; exit 1
-    fi
-    if awk -v n="$name" '$1 == n { found=1 } END { exit !found }' "$links"; then
-        echo "error: entry '$name' already exists in links" >&2; exit 1
-    fi
+    [[ ! "$name" =~ [[:space:]] ]] || die "name '$name' must not contain whitespace"
+    check_path "$path" || exit 1
+    ! has_entry "$name" || die "entry '$name' already exists in links"
 
+    # Store paths under home as ~/... so `links` stays portable.
     [[ "$path" == "$HOME"/* ]] && path="~${path#"$HOME"}"
     printf '%-19s %s\n' "$name" "$path" >> "$links"
 
 # Copy an entry's config from home into configs/, then replace the home copy with a link.
 pull name:
     #!/usr/bin/env bash
-    set -euo pipefail
-    name="$1"
-    repo="{{ justfile_directory() }}"
-    target="$(awk -v n="$name" '$1 == n { print $2; exit }' "$repo/links")"
-    if [[ -z "$target" ]]; then
-        echo "error: no entry '$name' in links" >&2; exit 1
-    fi
+    {{ prelude }}
+    lookup "$1"
 
-    src="$repo/configs/$name"
-    dst="${target/#\~\//$HOME/}"
-
-    if [[ -L "$dst" && "$(readlink "$dst")" == "$src" ]]; then
+    if is_linked; then
         echo "already linked: $dst -> $src"; exit 0
     fi
-    if [[ ! -e "$dst" ]]; then
-        echo "error: $dst does not exist" >&2; exit 1
-    fi
+    [[ -e "$dst" ]] || die "$dst does not exist"
 
     rm -rf "$src"
     mkdir -p "$repo/configs"
     cp -R "$dst" "$src"
     echo "copied: $dst -> $src"
-    just --justfile "{{ justfile() }}" link-replace "$name"
+    replace_link
