@@ -1,7 +1,8 @@
-# Symlink configs from this repo into the home directory, as mapped in `links`.
+# Symlink configs from this repo's configs/ directory into the home directory, as mapped in `links`.
 # Usage: just link                    # link everything in `links`
 #        just link ghostty            # link one entry
 #        just link-replace ghostty    # remove whatever is at the target, then link
+#        just add nvim ~/.config/nvim # add an entry to links
 
 # Link entries; if a target already exists, ask whether to skip or replace it.
 link name="":
@@ -16,7 +17,7 @@ link name="":
         [[ -n "{{ name }}" && "$entry" != "{{ name }}" ]] && continue
         found=1
 
-        src="$repo/$entry"
+        src="$repo/configs/$entry"
         dst="${target/#\~/$HOME}"
 
         if [[ ! -e "$src" ]]; then
@@ -55,7 +56,7 @@ link-replace name:
         echo "error: no entry '{{ name }}' in links" >&2; exit 1
     fi
 
-    src="$repo/{{ name }}"
+    src="$repo/configs/{{ name }}"
     dst="${target/#\~/$HOME}"
 
     if [[ ! -e "$src" ]]; then
@@ -66,3 +67,11 @@ link-replace name:
     mkdir -p "$(dirname "$dst")"
     ln -s "$src" "$dst"
     echo "replaced: $dst -> $src"
+
+# Add an entry to `links`.
+add name path:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    path="{{ path }}"
+    [[ "$path" == "$HOME"/* ]] && path="~${path#"$HOME"}"
+    printf '%-19s %s\n' "{{ name }}" "$path" >> "{{ justfile_directory() }}/links"
