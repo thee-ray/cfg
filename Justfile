@@ -3,6 +3,7 @@
 #        just link ghostty            # link one entry
 #        just link-replace ghostty    # remove whatever is at the target, then link
 #        just add nvim ~/.config/nvim # add an entry to links
+#        just pull nvim               # copy the home config into configs/, then link it
 
 # Link entries; if a target already exists, ask whether to skip or replace it.
 link name="":
@@ -75,3 +76,29 @@ add name path:
     path="{{ path }}"
     [[ "$path" == "$HOME"/* ]] && path="~${path#"$HOME"}"
     printf '%-19s %s\n' "{{ name }}" "$path" >> "{{ justfile_directory() }}/links"
+
+# Copy an entry's config from home into configs/, then replace the home copy with a link.
+pull name:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    repo="{{ justfile_directory() }}"
+    target="$(awk -v n="{{ name }}" '$1 == n { print $2; exit }' "$repo/links")"
+    if [[ -z "$target" ]]; then
+        echo "error: no entry '{{ name }}' in links" >&2; exit 1
+    fi
+
+    src="$repo/configs/{{ name }}"
+    dst="${target/#\~/$HOME}"
+
+    if [[ -L "$dst" && "$(readlink "$dst")" == "$src" ]]; then
+        echo "already linked: $dst -> $src"; exit 0
+    fi
+    if [[ ! -e "$dst" ]]; then
+        echo "error: $dst does not exist" >&2; exit 1
+    fi
+
+    rm -rf "$src"
+    mkdir -p "$repo/configs"
+    cp -R "$dst" "$src"
+    echo "copied: $dst -> $src"
+    just --justfile "{{ justfile() }}" link-replace "{{ name }}"
