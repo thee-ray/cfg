@@ -2,7 +2,6 @@ return {
   "nvim-neo-tree/neo-tree.nvim",
   branch = "v3.x",
   dependencies = {
-    "nvim-treesitter",
     "nvim-lua/plenary.nvim",
     "nvim-tree/nvim-web-devicons",
     "MunifTanjim/nui.nvim",
@@ -15,7 +14,7 @@ return {
           visible = true,
           hide_dotfiles = false,
           hide_gitignored = false,
-        }
+        },
       },
       default_component_configs = {
         symlink_target = {
@@ -24,6 +23,6 @@ return {
         },
       },
     })
-    vim.keymap.set('n', '<C-n>', ':Neotree filesystem reveal left<CR>', {})
-  end
+    vim.keymap.set("n", "<C-n>", ":Neotree filesystem reveal left<CR>", {})
+  end,
 }
